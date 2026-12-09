@@ -4,6 +4,8 @@ nextflow_pipeline {
 
     // DAG only, no containers. Also the only test reaching the dorado path.
     test("stub run - full graph wires up") {
+        tag "stub"
+
 
         options "-stub-run"
 
@@ -15,6 +17,8 @@ nextflow_pipeline {
 
     // A samplesheet is the only way in; there is no reads_dir fallback.
     test("no samplesheet - fails with a clear error") {
+        tag "stub"
+
 
         options "-stub-run"
 
@@ -32,6 +36,8 @@ nextflow_pipeline {
 
     // Regression test. Biological correctness is checked at module level.
     test("full pipeline - output files are unchanged") {
+        tag "real"
+
 
         config "../conf/test_full.config"
 
@@ -48,6 +54,9 @@ nextflow_pipeline {
 
     // Two barcodes fan out as <sample>_1/_2, then merge back to <sample>.
     test("stub run - barcodes of a sample are merged") {
+        tag "stub"
+        tag "merge"
+
 
         options "-stub-run"
         config "../conf/test_barcodes.config"
@@ -76,6 +85,9 @@ nextflow_pipeline {
 
     // A single-barcode sample's BAM already is the sample's: no merge task.
     test("stub run - single-barcode samples skip the merge") {
+        tag "stub"
+        tag "merge"
+
 
         options "-stub-run"
 
@@ -88,6 +100,9 @@ nextflow_pipeline {
     // The new schema itself -- every other test feeds an old three-column
     // sheet, so without this the new column names are never parsed.
     test("stub run - new samplesheet schema is read") {
+        tag "stub"
+        tag "samplesheet"
+
 
         options "-stub-run"
         config "../conf/test_new_schema.config"
@@ -116,6 +131,9 @@ nextflow_pipeline {
     // The template's own shape: id,sample,reads,reference, with `sample` as
     // the name and fai falling back to <fasta>.fai.
     test("stub run - template samplesheet shape is read") {
+        tag "stub"
+        tag "samplesheet"
+
 
         options "-stub-run"
         config "../conf/test_template_schema.config"
@@ -133,6 +151,9 @@ nextflow_pipeline {
 
     // The real merge, with samtools actually running.
     test("full pipeline - merged barcodes produce one BAM per sample") {
+        tag "real"
+        tag "merge"
+
 
         config "../conf/test_barcodes_full.config"
 

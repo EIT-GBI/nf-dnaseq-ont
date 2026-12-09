@@ -480,6 +480,49 @@ Keep the **GPU count consistent** between `--gres` and `accelerator`.
 
 ---
 
+## Running the tests
+
+The test data is pulled over HTTPS from
+[EIT-GBI/generate-test-seq-data](https://github.com/EIT-GBI/generate-test-seq-data),
+pinned at `v1.0.0` — there is nothing to clone or download by hand. Nextflow
+stages the files per run, so the first run of each test fetches a few MB.
+
+You need [`nf-test`](https://www.nf-test.com) and Nextflow; Docker is needed
+only for the two real-tool tests.
+
+```bash
+nf-test test tests/main.nf.test                 # all 8 (needs Docker)
+nf-test test tests/main.nf.test --tag stub      # 6 stub tests, ~30 s, no Docker
+nf-test test tests/main.nf.test --tag real      # the 2 real-tool tests
+nf-test test tests/main.nf.test --tag merge     # everything about barcode merging
+nf-test test tests/main.nf.test --tag samplesheet
+```
+
+Add `--verbose` to see Nextflow's own output, and `--debug` to dump channel
+contents when a test fails.
+
+| Tag | Covers |
+|---|---|
+| `stub` | Every process stubbed — walks the whole DAG in seconds, no containers. The only tests that reach the dorado path |
+| `real` | Tools actually run, under Docker. Routed through minimap2, because the dorado image is CUDA-based and `linux/amd64` only |
+| `merge` | Multi-row samples: `_1`/`_2` fan-out, the merge, and single-row samples skipping it |
+| `samplesheet` | The column schemas — the template's `id,sample,reads,reference` and the full `id,name,ont_r,fasta,fai` |
+
+Snapshots live in `tests/main.nf.test.snap`. If you change something that
+legitimately moves an output, re-record with:
+
+```bash
+nf-test test tests/main.nf.test --update-snapshot
+```
+
+and check the resulting diff before committing it.
+
+> The reads in the shared samplesheets are absolute `https://` URLs, so pointing
+> `params.testdata_base_path` at a local clone only localises the samplesheets
+> and references — the reads are still fetched from GitHub.
+
+---
+
 ## Troubleshooting
 
 | Symptom | Likely cause / fix |
