@@ -6,3 +6,6 @@ extra/
 .nf-test/
 results-test*/
 .nf-test.log
+
+# staged by conf/test_no_index_full.config
+.nf-test-noindex/

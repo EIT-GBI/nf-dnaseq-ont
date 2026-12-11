@@ -7,6 +7,7 @@ include { DORADO_BASECALLER } from './modules/dorado/basecaller/main.nf'
 include { DORADO_TRIM } from './modules/dorado/trim/main.nf'
 include { DORADO_ALIGNER } from './modules/dorado/aligner/main.nf'
 include { MINIMAP2_ALIGN } from './modules/minimap2/align/main.nf'
+include { SAMTOOLS_FAIDX } from './modules/samtools/faidx/main.nf'
 include { SAMTOOLS_FASTQ } from './modules/samtools/fastq/main.nf'
 include { SAMTOOLS_FILTER } from './modules/samtools/filter/main.nf'
 include { SAMTOOLS_MERGE } from './modules/local/samtools/merge/main.nf'
@@ -21,7 +22,8 @@ include { BEDTOOLS_BIGWIG } from './modules/bedtools/bigwig/main.nf'
 // Samplesheet columns: id, name, ont_r, fasta, fai. One row per (sample,
 // barcode) -- a multi-barcode sample repeats id/name/fasta/fai on each row.
 // Aliases: sample -> name (or id, when there is no id column), reads -> ont_r,
-// reference -> fasta. fai defaults to <fasta>.fai.
+// reference -> fasta. fai defaults to <fasta>.fai, built on the fly when it is
+// absent and params.build_missing_index is set.
 // ont_r lives only on the sample record; after the fan-out each meta carries
 // one read plus sample/part/n_parts.
 
@@ -43,8 +45,11 @@ def resolvePath(value, base, what) {
     file("${base.toString().replaceAll('/+$', '')}/${path}", checkIfExists: true)
 }
 
+// fasta/fai live in meta as strings, per the shared samplesheet schema -- and
+// because the output{} block walks meta and publishes any file object it finds
+// there, which would drop the reference index into every output folder.
 def faidxFor(meta) {
-    tuple(meta.fasta, meta.fai)
+    tuple(file(meta.fasta), file(meta.fai))
 }
 
 // Sample-level meta: drops the per-barcode fields.
@@ -82,17 +87,29 @@ workflow {
             if (!id || !reads || !ref) {
                 error "Samplesheet needs the columns id,name,ont_r,fasta,fai -- or the older sample,reads,reference -- with one row per barcode. Got: ${row.keySet().join(',')}."
             }
-            // resolved now, so a missing index fails in seconds rather than
-            // after hours of basecalling
             def fasta = resolvePath(ref, ref_base, "fasta (sample ${id})")
-            def fai = row.fai?.trim()
-                ? resolvePath(row.fai, ref_base, "fai (sample ${id})")
-                : file("${fasta.toUriString()}.fai", checkIfExists: true)
+            // An explicit fai column must exist -- naming a file that is not
+            // there is a typo, not a missing index. A derived <fasta>.fai may be
+            // built instead. Either way the decision is made now, so a bad
+            // reference fails in seconds rather than after hours of basecalling.
+            def fai = null
+            if (row.fai?.trim()) {
+                fai = resolvePath(row.fai, ref_base, "fai (sample ${id})")
+            }
+            else {
+                def derived = file("${fasta.toUriString()}.fai")
+                if (derived.exists()) {
+                    fai = derived
+                }
+                else if (!params.build_missing_index) {
+                    error "No index for ${fasta} (sample ${id}). Run 'samtools faidx' on it, or set --build_missing_index to have the pipeline build one per run."
+                }
+            }
 
             def info = [
                 name:     row.name?.trim() ?: row.sample?.trim() ?: id,
-                fasta:    fasta,
-                fai:      fai,
+                fasta:    fasta.toUriString(),
+                fai:      fai?.toUriString(),
                 platform: row.platform?.trim() ?: 'ONT',
                 preset:   'map-ont',
             ]
@@ -114,10 +131,34 @@ workflow {
             infos[0] + [id: id, ont_r: sorted, n_parts: sorted.size()]
         }
 
+    // Index whatever came in without a fai. Unique by fasta, so N samples
+    // sharing a reference index it once. The fai lands in work/, never beside
+    // the reference: remote references work, and concurrent runs cannot race on
+    // a shared reference_dir.
+    fai_branch = sample_ch
+        .map { meta -> tuple(meta.fasta, meta.fai) }
+        .unique { fasta, _fai -> fasta }
+        .branch { _fasta, fai ->
+            ready:   fai != null
+            missing: true
+        }
+
+    // fasta rides in the meta so it comes back out to key the join
+    SAMTOOLS_FAIDX(fai_branch.missing.map { fasta, _fai -> tuple([id: file(fasta).baseName, fasta: fasta], file(fasta)) })
+
+    fai_ch = fai_branch.ready
+        .mix(SAMTOOLS_FAIDX.out.fai.map { meta, fai -> tuple(meta.fasta, fai.toUriString()) })
+
+    // one entry per unique fasta, so this is a 1:1 fan-in, not a cross product
+    indexed_ch = sample_ch
+        .map { meta -> tuple(meta.fasta, meta) }
+        .combine(fai_ch, by: 0)
+        .map { _key, meta, fai -> meta + [fai: fai] }
+
     // Fan out. Whether a sample needs merging is already known (n_parts), so a
     // multi-part sample's files are <id>_1, <id>_2 ... all the way down and the
     // merged BAM takes the plain <id>. A single-part sample never gets a suffix.
-    reads_ch = sample_ch
+    reads_ch = indexed_ch
         .flatMap { meta ->
             meta.ont_r.withIndex().collect { read, i ->
                 def part_meta = meta.subMap(['name', 'fasta', 'fai', 'platform', 'preset', 'n_parts']) +

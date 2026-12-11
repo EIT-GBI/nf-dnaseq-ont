@@ -201,7 +201,7 @@ wt,wild type,/abs/path/pod5_pass/barcode42,misc/simon_methylation/wt.fa,misc/sim
 | `name` | `sample` | no | Human-readable sample name. Defaults to `id` |
 | `ont_r` | `reads` | yes | ONT reads for one barcode |
 | `fasta` | `reference` | yes | Reference FASTA |
-| `fai` | — | no | Its `samtools faidx` index. Defaults to `<fasta>.fai` |
+| `fai` | — | no | Its `samtools faidx` index. Defaults to `<fasta>.fai`. If you name one here it must exist |
 
 The shared schema also carries `il_r1`/`il_r2`, `av_r1`/`av_r2` and `pb_r` for
 the other platforms; this pipeline is ONT-only and ignores them.
@@ -257,17 +257,30 @@ reference_dir: "/mnt/gbi-shared/.../references/"
 and a samplesheet entry of `misc/simon_methylation/wt.fa`, the pipeline resolves
 `/mnt/gbi-shared/.../references/misc/simon_methylation/wt.fa`.
 
-Each reference **must be pre-indexed**:
+### Reference indexes
 
-| File | Needed for |
-|---|---|
-| `*.fa.fai` | `dorado aligner` (and everything downstream) |
+The only index this pipeline needs is the `samtools faidx` one, `*.fa.fai`.
+`BEDTOOLS_BIGWIG` reads it for chrom sizes and `modkit pileup` needs it beside
+`--ref`. There is **no minimap2 `.mmi`** — both aligners take the FASTA
+positionally and build their index in memory per task.
 
-Build it once with `samtools faidx genome.fa`. Every reference in the samplesheet is resolved when the run starts, so a missing index fails within seconds rather than after hours of basecalling. To check ahead of time:
+By default a reference must be pre-indexed, and a missing index stops the run
+within seconds rather than after hours of basecalling:
 
 ```bash
+samtools faidx genome.fa
+# or check a whole tree ahead of time
 for f in $reference_dir/**/*.fa; do [ -f "$f.fai" ] || echo "MISSING INDEX: $f"; done
 ```
+
+Set `--build_missing_index` to have the pipeline build them instead. It
+deduplicates by reference, so twenty samples sharing one genome index it once,
+and the `.fai` is written into `work/`, never next to the reference — so remote
+(`https://`) references work and concurrent runs cannot race on a shared
+`reference_dir`. The cost is that the index is rebuilt each run.
+
+A `fai` named explicitly in the samplesheet is never built: if you say where it
+is and it is not there, that is a typo, and the run fails either way.
 
 Avoid `(`, `)`, spaces and non-ASCII characters in reference filenames — they are interpolated unquoted into shell commands.
 
@@ -281,6 +294,7 @@ These live in `params.cluster.yaml`:
 |---|---|
 | `samplesheet` | Path to the samplesheet CSV (**required**) |
 | `reference_dir` | Root directory holding reference genomes + `.fai` indexes |
+| `build_missing_index` | `true` → build a missing `.fai` into `work/` instead of failing. Default `false` |
 | `outdir` | Where published results go |
 | `basecalling.redo` | `true` → reads are raw POD5 and get re-basecalled on GPU; `false` → reads are already basecalled |
 | `basecalling.model` | Path to a model baked into the container, or a bare model name (Dorado downloads it — needs internet on the node) |
@@ -488,13 +502,14 @@ pinned at `v1.0.0` — there is nothing to clone or download by hand. Nextflow
 stages the files per run, so the first run of each test fetches a few MB.
 
 You need [`nf-test`](https://www.nf-test.com) and Nextflow; Docker is needed
-only for the two real-tool tests.
+only for the three real-tool tests.
 
 ```bash
-nf-test test tests/main.nf.test                 # all 8 (needs Docker)
-nf-test test tests/main.nf.test --tag stub      # 6 stub tests, ~30 s, no Docker
-nf-test test tests/main.nf.test --tag real      # the 2 real-tool tests
+nf-test test tests/main.nf.test                 # all 12 (needs Docker)
+nf-test test tests/main.nf.test --tag stub      # 9 stub tests, ~40 s, no Docker
+nf-test test tests/main.nf.test --tag real      # the 3 real-tool tests
 nf-test test tests/main.nf.test --tag merge     # everything about barcode merging
+nf-test test tests/main.nf.test --tag index     # reference index: check vs. build
 nf-test test tests/main.nf.test --tag samplesheet
 ```
 
@@ -507,6 +522,7 @@ contents when a test fails.
 | `real` | Tools actually run, under Docker. Routed through minimap2, because the dorado image is CUDA-based and `linux/amd64` only |
 | `merge` | Multi-row samples: `_1`/`_2` fan-out, the merge, and single-row samples skipping it |
 | `samplesheet` | The column schemas — the template's `id,sample,reads,reference` and the full `id,name,ont_r,fasta,fai` |
+| `index` | A reference with no `.fai`: failing fast by default, building once per reference under `--build_missing_index`, and the built index being usable downstream |
 
 Snapshots live in `tests/main.nf.test.snap`. If you change something that
 legitimately moves an output, re-record with:
@@ -516,6 +532,11 @@ nf-test test tests/main.nf.test --update-snapshot
 ```
 
 and check the resulting diff before committing it.
+
+The `index` tests use a 600 bp dummy reference committed at
+`assets/test/noindex/` for the stub runs. The real-tool one needs the actual
+e. coli reference, which is too big to commit, so the test stages it into
+`.nf-test-noindex/` (git-ignored, cached after the first run).
 
 > The reads in the shared samplesheets are absolute `https://` URLs, so pointing
 > `params.testdata_base_path` at a local clone only localises the samplesheets
@@ -529,7 +550,7 @@ and check the resulting diff before committing it.
 |---|---|
 | `Samplesheet needs the columns id,name,ont_r,fasta,fai ...` | A row missing the id, reads or reference. Fully blank rows are skipped automatically; this means a partially-filled one |
 | `Samplesheet rows for sample '<id>' disagree on ...` | Two rows share an `id` but give a different name, reference or platform. Either they are the same sample (make the values match) or they are two samples that need distinct `id`s |
-| `No such file or directory: <ref>.fa.fai` (within seconds of starting) | Missing reference index → `samtools faidx <ref>.fa` for every reference in the samplesheet |
+| `No index for <ref>.fa` (within seconds of starting) | Run `samtools faidx <ref>.fa`, or pass `--build_missing_index` to build it per run |
 | `Failed to pull singularity image … 403 Forbidden` | Private GHCR package with no registry auth on the node → `apptainer remote login --username <user> docker://ghcr.io`, then pre-pull into `apptainer.cacheDir` |
 | `No POD5 or FAST5 data found in path: <dir>` | The reads path is not bound into the container → add the mount to `apptainer.runOptions` (e.g. `-B /mnt/instrument-data`) |
 | `Failed to get read N signal: null output parameter passed to C API` | POD5 data not fully readable — truncated files, or a network/object-storage mount serving partial reads. Verify with `du -sh` vs `du -sh --apparent-size`, and stage the data to local/fast storage |
@@ -544,7 +565,7 @@ and check the resulting diff before committing it.
 ## TODO list
 - [x] Wire `MODKIT_PILEUP` and `MODKIT_MOTIF_SEARCH` into `main.nf` for per-site methylation and motif discovery.
 - [ ] Add a targeted motif-scoring process (score named motifs per sample, all candidate offsets).
-- [x] Validate reference `.fai` files at workflow start instead of after basecalling.
+- [x] Validate reference `.fai` files at workflow start instead of after basecalling, and optionally build them (`--build_missing_index`).
 - [ ] Chunk basecalling by POD5 group so a failure costs minutes rather than a whole barcode.
 - [ ] Move `dorado trim` / `dorado aligner` off the GPU queue.
 - [ ] Implement the `alignment.device` CPU path (minimap2), or remove the parameter.

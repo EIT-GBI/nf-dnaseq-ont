@@ -1,0 +1,2 @@
+id,name,ont_r,fasta,fai
+SAMPLE1,E. coli replicate 1,https://raw.githubusercontent.com/eit-gbi/generate-test-seq-data/v1.0.0/data/ont/ecoli/ubam/SAMPLE1.unaligned.bam,genome.fasta,genome.fasta.typo.fai

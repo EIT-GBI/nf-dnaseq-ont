@@ -194,4 +194,103 @@ nextflow_pipeline {
             ).match()
         }
     }
+
+    // The reference index: checked at the samplesheet, built only on request.
+    test("stub run - a missing index is built when asked") {
+        tag "stub"
+        tag "index"
+
+        config "../conf/test_no_index.config"
+        options "-stub-run"
+
+        then {
+            assert workflow.success
+
+            // Two samples, one shared reference: indexed once, not twice.
+            def faidx = workflow.trace.tasks().collect { it.name }
+                .findAll { it.startsWith('SAMTOOLS_FAIDX') }
+            assert faidx.size() == 1
+
+            // and the join did not multiply the samples back out
+            def aligned = workflow.trace.tasks().collect { it.name }
+                .findAll { it.contains('ALIGN') }
+            assert aligned.size() == 2
+        }
+    }
+
+    test("stub run - a missing index fails fast by default") {
+        tag "stub"
+        tag "index"
+
+        config "../conf/test_no_index_fails.config"
+        options "-stub-run"
+
+        then {
+            assert workflow.failed
+            assert workflow.stdout.any { it.contains('build_missing_index') }
+            // stopped at the samplesheet, before submitting anything
+            assert workflow.trace.tasks().size() == 0
+        }
+    }
+
+    // An explicit fai column is a promise, not a hint: a path that is not there
+    // is a typo, so it fails even with building turned on.
+    test("stub run - a named fai that does not exist is still an error") {
+        tag "stub"
+        tag "index"
+
+        config "../conf/test_no_index.config"
+        options "-stub-run"
+
+        when {
+            params {
+                samplesheet = "${projectDir}/tests/fixtures/samplesheet_bad_fai.csv"
+            }
+        }
+
+        then {
+            assert workflow.failed
+            assert workflow.trace.tasks().size() == 0
+        }
+    }
+
+    test("full pipeline - an index built on the fly is usable downstream") {
+        tag "real"
+        tag "index"
+
+        config "../conf/test_no_index_full.config"
+
+        setup {
+            // The reference is staged without its .fai; too big to commit.
+            def staged = new File("${projectDir}/.nf-test-noindex/ecoli/genome.fasta")
+            staged.parentFile.mkdirs()
+            if (!staged.exists()) {
+                staged.bytes = new URL('https://raw.githubusercontent.com/eit-gbi/generate-test-seq-data/v1.0.0/data/references/ecoli/genome.fasta').bytes
+            }
+            assert !new File("${staged}.fai").exists()
+        }
+
+        then {
+            assert workflow.success
+            def outdir = "${launchDir}/results-test-noindex-full"
+
+            assert workflow.trace.tasks().collect { it.name }
+                .count { it.startsWith('SAMTOOLS_FAIDX') } == 1
+
+            // the fai is only ever written into work/, never beside the reference
+            assert !new File("${projectDir}/.nf-test-noindex/ecoli/genome.fasta.fai").exists()
+
+            // BEDTOOLS_BIGWIG cuts chrom sizes straight out of the fai, so a
+            // non-empty track is the proof that the built index is good
+            assert path("${outdir}/bigwig").list().collect { it.fileName.toString() }.sort() ==
+                ['SAMPLE1.bw', 'SAMPLE2.bw']
+            assert path("${outdir}/bigwig/SAMPLE1.bw").toFile().length() > 0
+
+            // and the consensus matches the run that used the committed index
+            assert snapshot(
+                path("${outdir}/consensus/SAMPLE1.consensus.fa"),
+                path("${outdir}/consensus/SAMPLE2.consensus.fa")
+            ).match()
+        }
+    }
 }

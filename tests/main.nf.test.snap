@@ -11,6 +11,17 @@
             "nextflow": "25.10.4"
         }
     },
+    "full pipeline - an index built on the fly is usable downstream": {
+        "content": [
+            "SAMPLE1.consensus.fa:md5,12dddbe0510aaab94d0f805109b52979",
+            "SAMPLE2.consensus.fa:md5,d3bb4cb009e47891fdff938d545f127c"
+        ],
+        "timestamp": "2026-12-11T10:26:49.922497",
+        "meta": {
+            "nf-test": "0.9.5",
+            "nextflow": "25.10.4"
+        }
+    },
     "stub run - barcodes of a sample are merged": {
         "content": [
             [
