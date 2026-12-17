@@ -11,6 +11,7 @@ include { SAMTOOLS_FAIDX } from './modules/samtools/faidx/main.nf'
 include { SAMTOOLS_FASTQ } from './modules/samtools/fastq/main.nf'
 include { SAMTOOLS_FILTER } from './modules/samtools/filter/main.nf'
 include { SAMTOOLS_MERGE } from './modules/local/samtools/merge/main.nf'
+include { CAT_FASTQ } from './modules/local/cat/fastq/main.nf'
 include { SAMTOOLS_FLAGSTAT } from './modules/samtools/flagstat/main.nf'
 include { NANOPLOT_NANOPLOT } from './modules/nanoplot/nanoplot/main.nf'
 include { MODKIT_PILEUP } from './modules/modkit/pileup/main.nf'
@@ -158,7 +159,7 @@ workflow {
     // Fan out. Whether a sample needs merging is already known (n_parts), so a
     // multi-part sample's files are <id>_1, <id>_2 ... all the way down and the
     // merged BAM takes the plain <id>. A single-part sample never gets a suffix.
-    reads_ch = indexed_ch
+    parts_in = indexed_ch
         .flatMap { meta ->
             meta.ont_r.withIndex().collect { read, i ->
                 def part_meta = meta.subMap(['name', 'fasta', 'fai', 'platform', 'preset', 'n_parts']) +
@@ -166,6 +167,23 @@ workflow {
                 tuple(part_meta, read)
             }
         }
+        // ont_r may name a MinKNOW barcode directory (fastq_pass/barcodeNN)
+        // instead of a file: its chunks are concatenated into one part first.
+        .branch { _meta, read ->
+            dir:  read.isDirectory()
+            file: true
+        }
+
+    CAT_FASTQ(parts_in.dir.map { meta, dir ->
+        def chunks = files("${dir}/*.{fastq,fq}.gz").sort { a, b -> a.name <=> b.name }
+        if (!chunks) {
+            error "ont_r directory ${dir} (sample ${meta.sample}) has no *.fastq.gz / *.fq.gz files."
+        }
+        tuple(meta, chunks)
+    })
+    ch_fastq_pass = CAT_FASTQ.out.reads
+
+    reads_ch = parts_in.file.mix(CAT_FASTQ.out.reads)
 
     // Declared up front so publish: can name them even when a branch is off.
     ch_basecalled = channel.empty()
@@ -295,6 +313,7 @@ workflow {
     }
 
     publish:
+    fastq_pass  = ch_fastq_pass
     basecalled  = ch_basecalled
     trimmed    = ch_trimmed
     aligned    = ch_aligned
@@ -309,6 +328,7 @@ workflow {
 // Published under params.outdir (-output-dir overrides). meta maps in a tuple
 // are ignored; every file in it is published.
 output {
+    fastq_pass { path 'fastq_pass'          }
     basecalled { path 'basecalled'          }
     trimmed    { path 'trimmed'             }
     aligned    { path 'aligned'             }

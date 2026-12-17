@@ -199,7 +199,7 @@ wt,wild type,/abs/path/pod5_pass/barcode42,misc/simon_methylation/wt.fa,misc/sim
 |---|---|---|---|
 | `id` | `id` | yes | Unique sample identifier |
 | `name` | `sample` | no | Human-readable sample name. Defaults to `id` |
-| `ont_r` | `reads` | yes | ONT reads for one barcode |
+| `ont_r` | `reads` | yes | ONT reads for one barcode: a file, or a MinKNOW `fastq_pass/barcodeNN` directory whose chunks are concatenated first (published to `fastq_pass/`) |
 | `fasta` | `reference` | yes | Reference FASTA |
 | `fai` | — | no | Its `samtools faidx` index. Defaults to `<fasta>.fai`. If you name one here it must exist |
 
