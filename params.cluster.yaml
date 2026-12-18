@@ -1,6 +1,12 @@
 samplesheet: '/mnt/gbi-shared/home/cristian-soitu/data/ont/simon_samples/20260729/samplesheet.csv'
 outdir: '/mnt/gbi-shared/home/cristian-soitu/data/ont/simon_samples/20260729/results/'
 
+# Where Nextflow keeps its intermediate files (large, temporary; delete it once
+# the run is done). Created if missing. Write the full path: $USER and other
+# variables are not expanded here. null falls back to $NXF_WORK, then to work/
+# in the launch directory.
+work_dir: null
+
 # root dir holding all references (each needs a samtools faidx .fai alongside it)
 reference_dir: '/mnt/gbi-shared/home/cristian-eitgbi/data/references/misc/simon_methylation/'
 
