@@ -72,7 +72,7 @@ You do **not** need to clone the repo to run the pipeline. Nextflow can pull it 
 
 ### 1. Go to the folder where you want your results
 
-Nextflow writes `work/` (large, temporary) and your `outdir` relative to wherever you launch it, so start in that directory. For example, if your dataset is called `my-ont-run`:
+Nextflow writes `work/` (large, temporary) and your `outdir` relative to wherever you launch it, so start in that directory. To keep `work/` somewhere else, set `work_dir` in the params file (step 3). For example, if your dataset is called `my-ont-run`:
 
 ```bash
 # !! Change this to your dataset name !!
@@ -296,6 +296,7 @@ These live in `params.cluster.yaml`:
 | `reference_dir` | Root directory holding reference genomes + `.fai` indexes |
 | `build_missing_index` | `true` → build a missing `.fai` into `work/` instead of failing. Default `false` |
 | `outdir` | Where published results go |
+| `work_dir` | Where Nextflow keeps intermediate files; created if missing. `null` falls back to `$NXF_WORK`, then to `work/` in the launch directory. `-w` on the command line overrides it |
 | `basecalling.redo` | `true` → reads are raw POD5 and get re-basecalled on GPU; `false` → reads are already basecalled |
 | `basecalling.model` | Path to a model baked into the container, or a bare model name (Dorado downloads it — needs internet on the node) |
 | `basecalling.modified_bases` | Space-separated mod models, e.g. `'6mA'`, `'5mCG_5hmCG'`, `'5mCG_5hmCG 6mA'`. Empty string = canonical bases only |
